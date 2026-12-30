@@ -14,6 +14,7 @@ import android.provider.AlarmClock;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -37,6 +38,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Scanner;
 import java.util.regex.Matcher;
@@ -60,7 +62,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
-        tts = new TextToSpeech(this, status -> { });
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) setMaleVoice();
+        });
 
         getWindow().setStatusBarColor(Color.parseColor("#0F0C29"));
         getWindow().setNavigationBarColor(Color.parseColor("#24243E"));
@@ -79,6 +83,7 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.parseColor("#00E5FF"));
         title.setShadowLayer(24, 0, 0, Color.parseColor("#00E5FF"));
         title.setPadding(0, 0, 0, dp(12));
+        title.setOnClickListener(v -> nextVoice());
         root.addView(title);
 
         messages = new LinearLayout(this);
@@ -115,6 +120,54 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         show("Jarvis", "Ready. Try: open YouTube, call Mom, set alarm for 6:30 am, or ask me anything.");
+    }
+
+    // Android does not say which voices are male, so try known Google male voice names first.
+    private void setMaleVoice() {
+        tts.setLanguage(Locale.UK);
+        tts.setPitch(1.0f);
+        String saved = prefs.getString("voice", "");
+        String[] male = {saved, "en-gb-x-rjs-local", "en-gb-x-gbd-local",
+                "en-us-x-iom-local", "en-us-x-tpd-local", "en-in-x-ene-local"};
+        for (String name : male) {
+            for (Voice v : voices()) {
+                if (v.getName().equals(name)) {
+                    tts.setVoice(v);
+                    return;
+                }
+            }
+        }
+        tts.setPitch(0.75f);
+    }
+
+    private List<Voice> voices() {
+        List<Voice> list = new ArrayList<>();
+        try {
+            for (Voice v : tts.getVoices()) {
+                if (v.getLocale().getLanguage().equals("en") && !v.isNetworkConnectionRequired()) list.add(v);
+            }
+        } catch (Exception e) {
+            // Some speech engines cannot list their voices.
+        }
+        list.sort((a, b) -> a.getName().compareTo(b.getName()));
+        return list;
+    }
+
+    private void nextVoice() {
+        List<Voice> list = voices();
+        if (list.isEmpty()) {
+            say("No other voices were found on this phone.");
+            return;
+        }
+        int next = 0;
+        Voice current = tts.getVoice();
+        for (int i = 0; current != null && i < list.size(); i++) {
+            if (list.get(i).getName().equals(current.getName())) next = (i + 1) % list.size();
+        }
+        tts.setVoice(list.get(next));
+        tts.setPitch(1.0f);
+        prefs.edit().putString("voice", list.get(next).getName()).apply();
+        say("Voice " + (next + 1) + " of " + list.size() + ". Hello, I am Jarvis.");
     }
 
     private int dp(int value) {
