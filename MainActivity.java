@@ -10,15 +10,20 @@ import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
+import android.os.Handler;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -56,6 +61,13 @@ public class MainActivity extends Activity {
     private final JSONArray history = new JSONArray();
     private String pendingName;
     private boolean busy;
+    private SpeechRecognizer ear;
+    private boolean handsFree = true;
+    private boolean listening;
+    private boolean resumed;
+    private long awakeUntil;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable startEar = this::startEar;
     private final ArrayDeque<String> waiting = new ArrayDeque<>();
 
     @Override
@@ -118,8 +130,12 @@ public class MainActivity extends Activity {
         addButton(buttons, "\uD83D\uDD11 Key", "#F7971E", "#F2663B", this::askKey);
         root.addView(buttons);
         setContentView(root);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
+        }
 
-        show("Jarvis", "Ready. Try: open YouTube, call Mom, set alarm for 6:30 am, or ask me anything.");
+        show("Jarvis", "Ready. Say: Jarvis, open YouTube. Or: Jarvis, set alarm for 6:30 am. Say: Jarvis, stop listening, to switch off.");
     }
 
     // Android does not say which voices are male, so try known Google male voice names first.
@@ -215,6 +231,9 @@ public class MainActivity extends Activity {
     }
 
     private void say(String text) {
+        if (ear != null) ear.cancel();
+        listening = false;
+        restartEar(1500);
         show("Jarvis", text);
         tts.speak(text.replace("*", ""), TextToSpeech.QUEUE_FLUSH, null, "reply");
     }
@@ -231,7 +250,100 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        restartEar(800);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        listening = false;
+        main.removeCallbacks(startEar);
+        if (ear != null) ear.cancel();
+        super.onPause();
+    }
+
+    private void restartEar(long delay) {
+        main.removeCallbacks(startEar);
+        main.postDelayed(startEar, delay);
+    }
+
+    private void startEar() {
+        if (!resumed || !handsFree || listening) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        // Do not listen while Jarvis is talking, or it will hear itself.
+        if (tts.isSpeaking()) {
+            restartEar(500);
+            return;
+        }
+        if (ear == null) {
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                handsFree = false;
+                show("Jarvis", "Hands-free listening is not available on this phone.");
+                return;
+            }
+            ear = SpeechRecognizer.createSpeechRecognizer(this);
+            ear.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onResults(Bundle results) {
+                    listening = false;
+                    restartEar(500);
+                    ArrayList<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (words != null && !words.isEmpty()) heard(words.get(0));
+                }
+
+                @Override
+                public void onError(int error) {
+                    listening = false;
+                    restartEar(1000);
+                }
+
+                @Override public void onReadyForSpeech(Bundle params) { }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float level) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onPartialResults(Bundle partial) { }
+                @Override public void onEvent(int type, Bundle params) { }
+            });
+        }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        listening = true;
+        ear.startListening(i);
+    }
+
+    private void heard(String text) {
+        Matcher m = Pattern.compile("\\b(jarvis|jervis|jarves|travis)\\b[,.]?", Pattern.CASE_INSENSITIVE).matcher(text);
+        String command;
+        if (m.find()) {
+            command = text.substring(m.end()).trim();
+        } else if (System.currentTimeMillis() < awakeUntil) {
+            command = text.trim();
+        } else {
+            return;
+        }
+        if (command.isEmpty()) {
+            awakeUntil = System.currentTimeMillis() + 10000;
+            say("Yes?");
+            return;
+        }
+        awakeUntil = 0;
+        if (command.equalsIgnoreCase("stop listening")) {
+            handsFree = false;
+            say("Hands free is off. Close and reopen me to turn it on.");
+            return;
+        }
+        handle(command);
+    }
+
     private void listen() {
+        if (ear != null) ear.cancel();
+        listening = false;
+        main.removeCallbacks(startEar);
         tts.stop();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -258,7 +370,7 @@ public class MainActivity extends Activity {
             openApp(t.substring(5).trim());
         } else if (t.startsWith("call ")) {
             call(t.substring(5).trim());
-        } else if (t.startsWith("set alarm") || t.startsWith("set an alarm") || t.startsWith("wake me")) {
+        } else if (t.contains("wake me") || (t.contains("alarm") && t.matches(".*(\\b(set|create|put|add)\\b|\\d).*"))) {
             setAlarm(t);
         } else {
             chat(text);
@@ -309,7 +421,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        if (code == 2 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+        if (code == 3) {
+            restartEar(500);
+        } else if (code == 2 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             call(pendingName);
         } else if (code == 2) {
             say("I need contacts permission to call people by name.");
@@ -338,12 +452,14 @@ public class MainActivity extends Activity {
         }
         Intent i = new Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, hour)
-                .putExtra(AlarmClock.EXTRA_MINUTES, minute);
+                .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                .putExtra(AlarmClock.EXTRA_MESSAGE, "Jarvis")
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
         try {
             startActivity(i);
             say(String.format(Locale.ROOT, "Setting an alarm for %02d:%02d", hour, minute));
         } catch (Exception e) {
-            say("I could not open your clock app.");
+            say("I could not set the alarm: " + e.getClass().getSimpleName());
         }
     }
 
@@ -464,6 +580,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacks(startEar);
+        if (ear != null) ear.destroy();
         tts.shutdown();
         super.onDestroy();
     }
