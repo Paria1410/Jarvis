@@ -20,6 +20,15 @@ import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
 import android.graphics.Color;
+import android.widget.PopupMenu;
+import android.view.View;
+import android.graphics.drawable.Drawable;
+import android.graphics.Shader;
+import android.graphics.RadialGradient;
+import android.graphics.PixelFormat;
+import android.graphics.Paint;
+import android.graphics.ColorFilter;
+import android.graphics.Canvas;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -61,6 +70,7 @@ public class MainActivity extends Activity {
     private final JSONArray history = new JSONArray();
     private String pendingName;
     private boolean busy;
+    private String confirm;
     private SpeechRecognizer ear;
     private boolean handsFree = true;
     private boolean listening;
@@ -78,57 +88,66 @@ public class MainActivity extends Activity {
             if (status == TextToSpeech.SUCCESS) setMaleVoice();
         });
 
-        getWindow().setStatusBarColor(Color.parseColor("#0F0C29"));
-        getWindow().setNavigationBarColor(Color.parseColor("#24243E"));
+        getWindow().setStatusBarColor(Color.parseColor("#070B1F"));
+        getWindow().setNavigationBarColor(Color.parseColor("#070B1F"));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(12));
-        root.setBackground(gradient(GradientDrawable.Orientation.TOP_BOTTOM, 0, "#0F0C29", "#302B63", "#24243E"));
+        root.setPadding(dp(16), dp(14), dp(16), dp(14));
+        root.setBackground(background());
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(18), dp(8), dp(8), dp(8));
+        header.setBackground(glass(24, "#2EFFFFFF", "#0FFFFFFF"));
 
         TextView title = new TextView(this);
         title.setText("J.A.R.V.I.S");
-        title.setTextSize(28);
+        title.setTextSize(22);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setLetterSpacing(0.2f);
-        title.setGravity(Gravity.CENTER);
-        title.setTextColor(Color.parseColor("#00E5FF"));
-        title.setShadowLayer(24, 0, 0, Color.parseColor("#00E5FF"));
-        title.setPadding(0, 0, 0, dp(12));
+        title.setTextColor(Color.parseColor("#7DF9FF"));
+        title.setShadowLayer(20, 0, 0, Color.parseColor("#00E5FF"));
         title.setOnClickListener(v -> nextVoice());
-        root.addView(title);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView menu = new TextView(this);
+        menu.setText("\u2630");
+        menu.setTextSize(26);
+        menu.setTextColor(Color.WHITE);
+        menu.setGravity(Gravity.CENTER);
+        menu.setContentDescription("Menu");
+        menu.setOnClickListener(this::showMenu);
+        header.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(header);
 
         messages = new LinearLayout(this);
         messages.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(this);
         scroll.addView(messages);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams chatSize = new LinearLayout.LayoutParams(-1, 0, 1);
+        chatSize.setMargins(0, dp(10), 0, dp(10));
+        root.addView(scroll, chatSize);
 
         input = new EditText(this);
         input.setHint("Type a message");
         input.setTextColor(Color.WHITE);
-        input.setHintTextColor(Color.parseColor("#B0B0D0"));
+        input.setHintTextColor(Color.parseColor("#A9B4D6"));
         input.setPadding(dp(20), dp(14), dp(20), dp(14));
-        GradientDrawable box = new GradientDrawable();
-        box.setColor(Color.parseColor("#33FFFFFF"));
-        box.setCornerRadius(dp(28));
-        box.setStroke(dp(1), Color.parseColor("#00E5FF"));
-        input.setBackground(box);
+        input.setBackground(glass(28, "#26FFFFFF", "#14FFFFFF"));
         LinearLayout.LayoutParams inputSize = new LinearLayout.LayoutParams(-1, -2);
-        inputSize.setMargins(0, dp(8), 0, dp(10));
+        inputSize.setMargins(0, 0, 0, dp(10));
         root.addView(input, inputSize);
 
         LinearLayout buttons = new LinearLayout(this);
-        addButton(buttons, "\u27A4 Send", "#00C6FF", "#0072FF", () -> {
+        addButton(buttons, "\u27A4 Send", "#8C00C6FF", "#8C0072FF", () -> {
             String text = input.getText().toString().trim();
             if (!text.isEmpty()) {
                 input.setText("");
                 handle(text);
             }
         });
-        addButton(buttons, "\uD83C\uDFA4 Speak", "#F953C6", "#B91D73", this::listen);
-        addButton(buttons, "\uD83D\uDD11 Key", "#F7971E", "#F2663B", this::askKey);
-        addButton(buttons, "\uD83C\uDF10 Lang", "#11998E", "#38A169", this::askLanguage);
+        addButton(buttons, "\uD83C\uDFA4 Speak", "#8CF953C6", "#8C7B2FF7", this::listen);
         root.addView(buttons);
         setContentView(root);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -203,15 +222,76 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(13);
+        b.setTextSize(16);
         b.setPadding(0, 0, 0, 0);
         b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(26), from, to));
+        GradientDrawable look = gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(26), from, to);
+        look.setStroke(dp(1), Color.parseColor("#66FFFFFF"));
+        b.setBackground(look);
+        b.setStateListAnimator(null);
         b.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(52), 1);
         size.setMargins(dp(4), 0, dp(4), 0);
         row.addView(b, size);
+    }
+
+    private GradientDrawable glass(int radius, String from, String to) {
+        GradientDrawable d = gradient(GradientDrawable.Orientation.TL_BR, dp(radius), from, to);
+        d.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
+        return d;
+    }
+
+    // A dark sky with soft coloured glows, so the glass panels have something to show through.
+    private Drawable background() {
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            public void draw(Canvas canvas) {
+                float w = getBounds().width();
+                float h = getBounds().height();
+                canvas.drawColor(Color.parseColor("#070B1F"));
+                glow(canvas, w * 0.1f, h * 0.15f, w * 0.8f, "#7B2FF7");
+                glow(canvas, w, h * 0.45f, w * 0.75f, "#00B4D8");
+                glow(canvas, w * 0.15f, h * 0.85f, w * 0.85f, "#E0368C");
+            }
+
+            private void glow(Canvas canvas, float x, float y, float radius, String color) {
+                if (radius <= 0) return;
+                int c = Color.parseColor(color);
+                paint.setShader(new RadialGradient(x, y, radius,
+                        (c & 0x00FFFFFF) | 0xAA000000, c & 0x00FFFFFF, Shader.TileMode.CLAMP));
+                canvas.drawCircle(x, y, radius, paint);
+            }
+
+            @Override public void setAlpha(int alpha) { }
+            @Override public void setColorFilter(ColorFilter filter) { }
+            @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+        };
+    }
+
+    private void showMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Language");
+        menu.getMenu().add(0, 2, 0, "API key");
+        menu.getMenu().add(0, 3, 0, "Change voice");
+        menu.getMenu().add(0, 4, 0, "Clear chat");
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) askLanguage();
+            else if (item.getItemId() == 2) askKey();
+            else if (item.getItemId() == 3) nextVoice();
+            else {
+                messages.removeAllViews();
+                clearHistory();
+            }
+            return true;
+        });
+        menu.show();
+    }
+
+    private void clearHistory() {
+        while (history.length() > 0) history.remove(0);
     }
 
     private void show(String who, String text) {
@@ -224,8 +304,8 @@ public class MainActivity extends Activity {
         bubble.setPadding(dp(16), dp(12), dp(16), dp(12));
         bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 4 / 5);
         bubble.setBackground(mine
-                ? gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(20), "#8E2DE2", "#4A00E0")
-                : gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(20), "#11998E", "#1D7874"));
+                ? glass(20, "#99A855F7", "#666D28D9")
+                : glass(20, "#33FFFFFF", "#1AFFFFFF"));
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.gravity = mine ? Gravity.END : Gravity.START;
         size.setMargins(0, dp(6), 0, dp(6));
@@ -264,6 +344,7 @@ public class MainActivity extends Activity {
                 .setTitle("I will listen in")
                 .setItems(names, (d, which) -> {
                     prefs.edit().putString("lang", codes[which]).apply();
+                    clearHistory();
                     if (ear != null) ear.cancel();
                     listening = false;
                     restartEar(500);
@@ -434,7 +515,7 @@ public class MainActivity extends Activity {
             say("I could not find an app called " + name);
             return;
         }
-        say("Opening " + name);
+        say(confirm != null ? confirm : "Opening " + name);
         startActivity(launch);
     }
 
@@ -452,7 +533,7 @@ public class MainActivity extends Activity {
         try (Cursor c = getContentResolver().query(uri,
                 new String[]{Phone.DISPLAY_NAME, Phone.NUMBER}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
-                say("Calling " + c.getString(0) + ". Tap the call button.");
+                say(confirm != null ? confirm : "Calling " + c.getString(0) + ". Tap the call button.");
                 dial(c.getString(1));
             } else {
                 say("I could not find " + who + " in your contacts.");
@@ -498,7 +579,7 @@ public class MainActivity extends Activity {
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
         try {
             startActivity(i);
-            say(String.format(Locale.ROOT, "Setting an alarm for %02d:%02d", hour, minute));
+            say(confirm != null ? confirm : String.format(Locale.ROOT, "Setting an alarm for %02d:%02d", hour, minute));
         } catch (Exception e) {
             say("I could not set the alarm: " + e.getClass().getSimpleName());
         }
@@ -507,7 +588,7 @@ public class MainActivity extends Activity {
     private void chat(String text) {
         String key = prefs.getString("key", "");
         if (key.isEmpty()) {
-            say("Tap API key and paste your Gemini key first.");
+            say("Open the menu, tap API key, and paste your Gemini key first.");
             return;
         }
         if (busy) {
@@ -522,7 +603,7 @@ public class MainActivity extends Activity {
             mine = turn("user", text);
             history.put(mine);
             JSONObject system = new JSONObject().put("parts", new JSONArray().put(new JSONObject()
-                    .put("text", "You are Jarvis, a voice assistant in an Android app. Answer briefly in plain text. The app can only chat, open apps, open the dialer for calls, and set alarms. You cannot control smart home devices, so never offer to. Reply fluently in the language of the user. Start each reply with its language tag in square brackets, such as [en-IN] or [hi-IN]. But if the user asks in any language to open an app, call someone or set an alarm, reply with only one line in English, without a tag: CMD: open <app name>, CMD: call <contact name or number>, or CMD: set alarm for <h:mm am or pm>.")));
+                    .put("text", "You are Jarvis, a voice assistant in an Android app. Answer briefly in plain text. The app can only chat, open apps, open the dialer for calls, and set alarms. You cannot control smart home devices, so never offer to. Start each reply with its language tag in square brackets, such as [en-IN] or [hi-IN]. But if the user asks in any language to open an app, call someone or set an alarm, reply with a first line in English, without a tag: CMD: open <app name>, CMD: call <contact name or number>, or CMD: set alarm for <h:mm am or pm>. Then add a second line: a language tag and a short confirmation in the reply language. " + languageRule())));
             body = new JSONObject().put("system_instruction", system).put("contents", history).toString();
         } catch (Exception e) {
             busy = false;
@@ -548,7 +629,17 @@ public class MainActivity extends Activity {
                     if (r != null && !r.isEmpty()) {
                         history.put(turn("model", r));
                         while (history.length() > 20) history.remove(0);
-                        if (!(r.startsWith("CMD:") && runCommand(r.substring(4).trim()))) say(r);
+                        String[] lines = r.split("\\n", 2);
+                        boolean done = false;
+                        if (lines[0].startsWith("CMD:")) {
+                            confirm = lines.length > 1 ? lines[1].trim() : null;
+                            done = runCommand(lines[0].substring(4).trim());
+                            confirm = null;
+                        }
+                        if (!done) {
+                            String code = prefs.getString("lang", "en-IN");
+                            say(r.startsWith("[") || code.startsWith("en") ? r : "[" + code + "] " + r);
+                        }
                     } else {
                         history.remove(history.length() - 1);
                         say(err != null ? "Sorry, I could not answer: " + err + ". Please try again."
@@ -560,6 +651,14 @@ public class MainActivity extends Activity {
                 if (!waiting.isEmpty()) chat(waiting.poll());
             });
         }).start();
+    }
+
+    private String languageRule() {
+        String code = prefs.getString("lang", "en-IN");
+        if (code.startsWith("en")) return "Reply fluently in the language the user uses.";
+        String name = Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH);
+        return "The user chose " + name + ". Always reply fluently in natural " + name
+                + ", written in its own script, and start the reply with [" + code + "].";
     }
 
     private JSONObject turn(String role, String text) throws Exception {
