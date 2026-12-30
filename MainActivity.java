@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
         });
         addButton(buttons, "\uD83C\uDFA4 Speak", "#F953C6", "#B91D73", this::listen);
         addButton(buttons, "\uD83D\uDD11 Key", "#F7971E", "#F2663B", this::askKey);
+        addButton(buttons, "\uD83C\uDF10 Lang", "#11998E", "#38A169", this::askLanguage);
         root.addView(buttons);
         setContentView(root);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -202,6 +203,8 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setTextSize(13);
+        b.setPadding(0, 0, 0, 0);
         b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(26), from, to));
@@ -234,8 +237,39 @@ public class MainActivity extends Activity {
         if (ear != null) ear.cancel();
         listening = false;
         restartEar(1500);
+        Matcher tag = Pattern.compile("^\\s*\\[([a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*)\\]\\s*").matcher(text);
+        String language = "en";
+        if (tag.find()) {
+            language = tag.group(1);
+            text = text.substring(tag.end());
+        }
         show("Jarvis", text);
+        if (language.startsWith("en")) {
+            setMaleVoice();
+        } else if (tts.setLanguage(Locale.forLanguageTag(language)) < TextToSpeech.LANG_AVAILABLE) {
+            show("Jarvis", "(Your phone has no voice for this language. Add it in Text-to-speech settings.)");
+            return;
+        } else {
+            tts.setPitch(0.8f);
+        }
         tts.speak(text.replace("*", ""), TextToSpeech.QUEUE_FLUSH, null, "reply");
+    }
+
+    private void askLanguage() {
+        String[] names = {"English", "Hindi", "Tamil", "Telugu", "Bengali", "Marathi", "Kannada", "Malayalam",
+                "Gujarati", "Punjabi", "Urdu", "Spanish", "French", "German", "Arabic", "Russian", "Japanese", "Chinese"};
+        String[] codes = {"en-IN", "hi-IN", "ta-IN", "te-IN", "bn-IN", "mr-IN", "kn-IN", "ml-IN",
+                "gu-IN", "pa-IN", "ur-IN", "es-ES", "fr-FR", "de-DE", "ar-SA", "ru-RU", "ja-JP", "zh-CN"};
+        new AlertDialog.Builder(this)
+                .setTitle("I will listen in")
+                .setItems(names, (d, which) -> {
+                    prefs.edit().putString("lang", codes[which]).apply();
+                    if (ear != null) ear.cancel();
+                    listening = false;
+                    restartEar(500);
+                    show("Jarvis", "Now listening in " + names[which] + ".");
+                })
+                .show();
     }
 
     private void askKey() {
@@ -312,12 +346,13 @@ public class MainActivity extends Activity {
         }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.getString("lang", "en-IN"));
         listening = true;
         ear.startListening(i);
     }
 
     private void heard(String text) {
-        Matcher m = Pattern.compile("\\b(jarvis|jervis|jarves|travis)\\b[,.]?", Pattern.CASE_INSENSITIVE).matcher(text);
+        Matcher m = Pattern.compile("(\\bjarvis\\b|\\bjervis\\b|\\bjarves\\b|\\btravis\\b|जार्विस|জার্ভিস|ஜார்விஸ்|జార్విస్|ಜಾರ್ವಿಸ್|ജാർവിസ്|જાર્વિસ|ਜਾਰਵਿਸ|جاروس|جارفيس|Джарвис|ジャービス|贾维斯)[,.]?", Pattern.CASE_INSENSITIVE).matcher(text);
         String command;
         if (m.find()) {
             command = text.substring(m.end()).trim();
@@ -347,6 +382,7 @@ public class MainActivity extends Activity {
         tts.stop();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.getString("lang", "en-IN"));
         try {
             startActivityForResult(i, SPEECH);
         } catch (Exception e) {
@@ -365,6 +401,10 @@ public class MainActivity extends Activity {
 
     private void handle(String text) {
         show("You", text);
+        if (!runCommand(text)) chat(text);
+    }
+
+    private boolean runCommand(String text) {
         String t = text.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?]+$", "");
         if (t.startsWith("open ")) {
             openApp(t.substring(5).trim());
@@ -373,8 +413,9 @@ public class MainActivity extends Activity {
         } else if (t.contains("wake me") || (t.contains("alarm") && t.matches(".*(\\b(set|create|put|add)\\b|\\d).*"))) {
             setAlarm(t);
         } else {
-            chat(text);
+            return false;
         }
+        return true;
     }
 
     private void openApp(String name) {
@@ -481,7 +522,7 @@ public class MainActivity extends Activity {
             mine = turn("user", text);
             history.put(mine);
             JSONObject system = new JSONObject().put("parts", new JSONArray().put(new JSONObject()
-                    .put("text", "You are Jarvis, a voice assistant in an Android app. Answer briefly in plain text. The app can only chat, open apps, open the dialer for calls, and set alarms. You cannot control smart home devices, so never offer to.")));
+                    .put("text", "You are Jarvis, a voice assistant in an Android app. Answer briefly in plain text. The app can only chat, open apps, open the dialer for calls, and set alarms. You cannot control smart home devices, so never offer to. Reply fluently in the language of the user. Start each reply with its language tag in square brackets, such as [en-IN] or [hi-IN]. But if the user asks in any language to open an app, call someone or set an alarm, reply with only one line in English, without a tag: CMD: open <app name>, CMD: call <contact name or number>, or CMD: set alarm for <h:mm am or pm>.")));
             body = new JSONObject().put("system_instruction", system).put("contents", history).toString();
         } catch (Exception e) {
             busy = false;
@@ -507,7 +548,7 @@ public class MainActivity extends Activity {
                     if (r != null && !r.isEmpty()) {
                         history.put(turn("model", r));
                         while (history.length() > 20) history.remove(0);
-                        say(r);
+                        if (!(r.startsWith("CMD:") && runCommand(r.substring(4).trim()))) say(r);
                     } else {
                         history.remove(history.length() - 1);
                         say(err != null ? "Sorry, I could not answer: " + err + ". Please try again."
