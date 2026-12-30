@@ -309,6 +309,16 @@ public class MainActivity extends Activity {
         name.setAlpha(0f);
         splash.addView(name);
 
+        TextView credit = new TextView(this);
+        credit.setText("created by Akash Paria");
+        credit.setTextSize(15);
+        credit.setTextColor(Color.parseColor("#C7D2FE"));
+        credit.setGravity(Gravity.CENTER);
+        credit.setPadding(0, dp(10), 0, 0);
+        credit.setAlpha(0f);
+        splash.addView(credit);
+        credit.animate().alpha(1f).setStartDelay(1000).setDuration(700);
+
         addContentView(splash, new ViewGroup.LayoutParams(-1, -1));
         logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(900);
         name.animate().alpha(1f).setStartDelay(600).setDuration(700);
