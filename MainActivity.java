@@ -27,11 +27,15 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Scanner;
@@ -39,7 +43,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String MODEL = "gemini-3.8-flash";
+    private static final String[] MODELS = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"};
     private static final int SPEECH = 1;
 
     private LinearLayout messages;
@@ -50,6 +54,7 @@ public class MainActivity extends Activity {
     private final JSONArray history = new JSONArray();
     private String pendingName;
     private boolean busy;
+    private final ArrayDeque<String> waiting = new ArrayDeque<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -296,7 +301,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (busy) {
-            say("Still thinking. Please wait.");
+            waiting.add(text);
+            show("Jarvis", "I will answer that next.");
             return;
         }
         busy = true;
@@ -313,6 +319,8 @@ public class MainActivity extends Activity {
             say("Something went wrong.");
             return;
         }
+        show("Jarvis", "Thinking...");
+        final TextView thinking = (TextView) messages.getChildAt(messages.getChildCount() - 1);
         new Thread(() -> {
             String reply = null;
             String error = null;
@@ -325,18 +333,21 @@ public class MainActivity extends Activity {
             final String err = error;
             runOnUiThread(() -> {
                 busy = false;
+                messages.removeView(thinking);
                 try {
-                    if (r != null) {
+                    if (r != null && !r.isEmpty()) {
                         history.put(turn("model", r));
                         while (history.length() > 20) history.remove(0);
                         say(r);
                     } else {
                         history.remove(history.length() - 1);
-                        say("Error: " + err);
+                        say(err != null ? "Sorry, I could not answer: " + err + ". Please try again."
+                                : "I got an empty answer. Please ask again.");
                     }
                 } catch (Exception e) {
                     say("Something went wrong.");
                 }
+                if (!waiting.isEmpty()) chat(waiting.poll());
             });
         }).start();
     }
@@ -347,10 +358,29 @@ public class MainActivity extends Activity {
     }
 
     private String ask(String key, String body) throws Exception {
-        URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent");
+        Exception last = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                return request(MODELS[attempt % MODELS.length], key, body);
+            } catch (SocketTimeoutException e) {
+                last = new Exception("the server is too slow");
+            } catch (UnknownHostException e) {
+                throw new Exception("no internet connection");
+            } catch (IOException e) {
+                last = new Exception("network problem");
+            } catch (Exception e) {
+                last = e;
+            }
+            Thread.sleep(1000);
+        }
+        throw last;
+    }
+
+    private String request(String model, String key, String body) throws Exception {
+        URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(60000);
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(20000);
         c.setRequestMethod("POST");
         c.setRequestProperty("Content-Type", "application/json");
         c.setRequestProperty("x-goog-api-key", key);
