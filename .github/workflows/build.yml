@@ -1,10 +1,10 @@
- name: Build APK
- on:
+name: Build APK
+on:
   push:
   workflow_dispatch:
- permissions:
+permissions:
   contents: write
- jobs:
+jobs:
   build:
     runs-on: ubuntu-latest
     steps:
@@ -21,6 +21,12 @@
           mkdir -p src/main/java/com/example/jarvis
           cp AndroidManifest.xml src/main/
           cp MainActivity.java src/main/java/com/example/jarvis/
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then echo "Add the SIGNING_KEY secret first"; exit 1; fi
+          echo "$SIGNING_KEY" | base64 -d > jarvis.keystore
       - name: Build
         run: gradle assembleDebug
       - name: Publish APK
