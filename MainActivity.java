@@ -22,6 +22,7 @@ import android.speech.tts.Voice;
 import android.graphics.Color;
 import android.widget.PopupMenu;
 import android.view.View;
+import android.view.ViewGroup;
 import android.graphics.drawable.Drawable;
 import android.graphics.Shader;
 import android.graphics.RadialGradient;
@@ -71,6 +72,8 @@ public class MainActivity extends Activity {
     private String pendingName;
     private boolean busy;
     private String confirm;
+    private View menuButton;
+    private boolean languageWarned;
     private SpeechRecognizer ear;
     private boolean handsFree = true;
     private boolean listening;
@@ -85,7 +88,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
         tts = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.SUCCESS) setMaleVoice();
+            if (status == TextToSpeech.SUCCESS) applyVoice(prefs.getString("lang", "en-IN"));
         });
 
         getWindow().setStatusBarColor(Color.parseColor("#070B1F"));
@@ -108,7 +111,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.2f);
         title.setTextColor(Color.parseColor("#7DF9FF"));
         title.setShadowLayer(20, 0, 0, Color.parseColor("#00E5FF"));
-        title.setOnClickListener(v -> nextVoice());
+        title.setOnClickListener(v -> showVoices(menuButton));
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
         TextView menu = new TextView(this);
@@ -118,6 +121,7 @@ public class MainActivity extends Activity {
         menu.setGravity(Gravity.CENTER);
         menu.setContentDescription("Menu");
         menu.setOnClickListener(this::showMenu);
+        menuButton = menu;
         header.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(header);
 
@@ -150,25 +154,31 @@ public class MainActivity extends Activity {
         addButton(buttons, "\uD83C\uDFA4 Speak", "#8CF953C6", "#8C7B2FF7", this::listen);
         root.addView(buttons);
         setContentView(root);
+        showSplash();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
         }
 
-        show("Jarvis", "Ready. Say: Jarvis, open YouTube. Or: Jarvis, set alarm for 6:30 am. Say: Jarvis, stop listening, to switch off.");
+        show("Jarvis", "I am listening. Just speak, for example: open YouTube. Use the menu to require the word Jarvis or to stop listening.");
     }
 
-    // Android does not say which voices are male, so try known Google male voice names first.
-    private void setMaleVoice() {
-        tts.setLanguage(Locale.UK);
-        tts.setPitch(1.0f);
-        String saved = prefs.getString("voice", "");
-        String[] male = {saved, "en-gb-x-rjs-local", "en-gb-x-gbd-local",
-                "en-us-x-iom-local", "en-us-x-tpd-local", "en-in-x-ene-local"};
-        for (String name : male) {
-            for (Voice v : voices()) {
+    // Android does not say which voices are male, so for English try known Google male voice names first.
+    private void applyVoice(String code) {
+        Locale locale = code.startsWith("en") ? Locale.UK : Locale.forLanguageTag(code);
+        tts.setLanguage(locale);
+        String language = locale.getLanguage();
+        String saved = prefs.getString("voice_" + language, "");
+        String[] wanted = language.equals("en")
+                ? new String[]{saved, "en-gb-x-rjs-local", "en-gb-x-gbd-local", "en-us-x-iom-local",
+                        "en-us-x-tpd-local", "en-in-x-ene-local"}
+                : new String[]{saved};
+        List<Voice> list = voices(language);
+        for (String name : wanted) {
+            for (Voice v : list) {
                 if (v.getName().equals(name)) {
                     tts.setVoice(v);
+                    tts.setPitch(1.0f);
                     return;
                 }
             }
@@ -176,11 +186,12 @@ public class MainActivity extends Activity {
         tts.setPitch(0.75f);
     }
 
-    private List<Voice> voices() {
+    private List<Voice> voices(String language) {
         List<Voice> list = new ArrayList<>();
         try {
             for (Voice v : tts.getVoices()) {
-                if (v.getLocale().getLanguage().equals("en") && !v.isNetworkConnectionRequired()) list.add(v);
+                String l = v.getLocale().getLanguage();
+                if (l.equals(language) || (language.equals("zh") && l.equals("cmn"))) list.add(v);
             }
         } catch (Exception e) {
             // Some speech engines cannot list their voices.
@@ -189,21 +200,27 @@ public class MainActivity extends Activity {
         return list;
     }
 
-    private void nextVoice() {
-        List<Voice> list = voices();
+    // Drop-down list of the voices for the chosen language.
+    private void showVoices(View anchor) {
+        String code = prefs.getString("lang", "en-IN");
+        String language = Locale.forLanguageTag(code).getLanguage();
+        List<Voice> list = voices(language);
         if (list.isEmpty()) {
-            say("No other voices were found on this phone.");
+            say("No voices were found for this language on this phone.");
             return;
         }
-        int next = 0;
-        Voice current = tts.getVoice();
-        for (int i = 0; current != null && i < list.size(); i++) {
-            if (list.get(i).getName().equals(current.getName())) next = (i + 1) % list.size();
+        PopupMenu menu = new PopupMenu(this, anchor);
+        for (int i = 0; i < list.size(); i++) {
+            Voice v = list.get(i);
+            menu.getMenu().add(0, i, i, "Voice " + (i + 1) + " (" + v.getLocale().getCountry() + ")"
+                    + (v.isNetworkConnectionRequired() ? " online" : ""));
         }
-        tts.setVoice(list.get(next));
-        tts.setPitch(1.0f);
-        prefs.edit().putString("voice", list.get(next).getName()).apply();
-        say("Voice " + (next + 1) + " of " + list.size() + ". Hello, I am Jarvis.");
+        menu.setOnMenuItemClickListener(item -> {
+            prefs.edit().putString("voice_" + language, list.get(item.getItemId()).getName()).apply();
+            say("[" + code + "] Jarvis. 1, 2, 3.");
+            return true;
+        });
+        menu.show();
     }
 
     private int dp(int value) {
@@ -234,6 +251,64 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(52), 1);
         size.setMargins(dp(4), 0, dp(4), 0);
         row.addView(b, size);
+    }
+
+    private void showSplash() {
+        LinearLayout splash = new LinearLayout(this);
+        splash.setOrientation(LinearLayout.VERTICAL);
+        splash.setGravity(Gravity.CENTER);
+        splash.setClickable(true);
+        splash.setBackground(background());
+
+        View logo = new View(this) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final long start = System.currentTimeMillis();
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float c = getWidth() / 2f;
+                float turn = (System.currentTimeMillis() - start) * 0.2f;
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                for (int ring = 0; ring < 3; ring++) {
+                    float r = c - dp(8) - ring * dp(18);
+                    paint.setStrokeWidth(dp(5 - ring));
+                    paint.setColor(Color.parseColor(ring == 1 ? "#F953C6" : "#00E5FF"));
+                    float angle = turn * (ring == 1 ? -1.5f : 1f) + ring * 40;
+                    for (int part = 0; part < 3; part++) {
+                        canvas.drawArc(c - r, c - r, c + r, c + r, angle + part * 120, 80, false, paint);
+                    }
+                }
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.WHITE);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(dp(56));
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                canvas.drawText("J", c, c + dp(20), paint);
+                postInvalidateOnAnimation();
+            }
+        };
+        logo.setScaleX(0.2f);
+        logo.setScaleY(0.2f);
+        logo.setAlpha(0f);
+        splash.addView(logo, new LinearLayout.LayoutParams(dp(200), dp(200)));
+
+        TextView name = new TextView(this);
+        name.setText("J.A.R.V.I.S");
+        name.setTextSize(30);
+        name.setLetterSpacing(0.25f);
+        name.setTextColor(Color.parseColor("#7DF9FF"));
+        name.setShadowLayer(24, 0, 0, Color.parseColor("#00E5FF"));
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, dp(24), 0, 0);
+        name.setAlpha(0f);
+        splash.addView(name);
+
+        addContentView(splash, new ViewGroup.LayoutParams(-1, -1));
+        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(900);
+        name.animate().alpha(1f).setStartDelay(600).setDuration(700);
+        splash.animate().alpha(0f).setStartDelay(2400).setDuration(500)
+                .withEndAction(() -> ((ViewGroup) splash.getParent()).removeView(splash));
     }
 
     private GradientDrawable glass(int radius, String from, String to) {
@@ -276,12 +351,24 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 1, 0, "Language");
         menu.getMenu().add(0, 2, 0, "API key");
         menu.getMenu().add(0, 3, 0, "Change voice");
+        menu.getMenu().add(0, 5, 0, prefs.getBoolean("wake", false) ? "Require 'Jarvis': ON" : "Require 'Jarvis': OFF");
+        menu.getMenu().add(0, 6, 0, handsFree ? "Listening: ON" : "Listening: OFF");
         menu.getMenu().add(0, 4, 0, "Clear chat");
         menu.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) askLanguage();
             else if (item.getItemId() == 2) askKey();
-            else if (item.getItemId() == 3) nextVoice();
-            else {
+            else if (item.getItemId() == 3) menuButton.post(() -> showVoices(menuButton));
+            else if (item.getItemId() == 5) {
+                boolean on = !prefs.getBoolean("wake", false);
+                prefs.edit().putBoolean("wake", on).apply();
+                show("Jarvis", on ? "Say Jarvis before each command." : "No need to say Jarvis. I answer everything I hear.");
+            } else if (item.getItemId() == 6) {
+                handsFree = !handsFree;
+                if (ear != null) ear.cancel();
+                listening = false;
+                restartEar(300);
+                show("Jarvis", handsFree ? "Listening is on." : "Listening is off.");
+            } else {
                 messages.removeAllViews();
                 clearHistory();
             }
@@ -324,14 +411,12 @@ public class MainActivity extends Activity {
             text = text.substring(tag.end());
         }
         show("Jarvis", text);
-        if (language.startsWith("en")) {
-            setMaleVoice();
-        } else if (tts.setLanguage(Locale.forLanguageTag(language)) < TextToSpeech.LANG_AVAILABLE) {
+        if (!language.startsWith("en")
+                && tts.isLanguageAvailable(Locale.forLanguageTag(language)) < TextToSpeech.LANG_AVAILABLE) {
             show("Jarvis", "(Your phone has no voice for this language. Add it in Text-to-speech settings.)");
             return;
-        } else {
-            tts.setPitch(0.8f);
         }
+        applyVoice(language);
         tts.speak(text.replace("*", ""), TextToSpeech.QUEUE_FLUSH, null, "reply");
     }
 
@@ -344,6 +429,7 @@ public class MainActivity extends Activity {
                 .setTitle("I will listen in")
                 .setItems(names, (d, which) -> {
                     prefs.edit().putString("lang", codes[which]).apply();
+                    languageWarned = false;
                     clearHistory();
                     if (ear != null) ear.cancel();
                     listening = false;
@@ -407,13 +493,22 @@ public class MainActivity extends Activity {
                     listening = false;
                     restartEar(500);
                     ArrayList<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (words != null && !words.isEmpty()) heard(words.get(0));
+                    if (words != null && !words.isEmpty()) heard(words);
                 }
 
                 @Override
                 public void onError(int error) {
                     listening = false;
-                    restartEar(1000);
+                    if ((error == 12 || error == 13) && !languageWarned) {
+                        languageWarned = true;
+                        show("Jarvis", "Your phone cannot listen in this language yet. Add it in Google voice typing settings.");
+                    }
+                    // A stuck recognizer is thrown away and made again.
+                    if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        ear.destroy();
+                        ear = null;
+                    }
+                    restartEar(700);
                 }
 
                 @Override public void onReadyForSpeech(Bundle params) { }
@@ -428,32 +523,76 @@ public class MainActivity extends Activity {
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.getString("lang", "en-IN"));
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         listening = true;
         ear.startListening(i);
     }
 
-    private void heard(String text) {
-        Matcher m = Pattern.compile("(\\bjarvis\\b|\\bjervis\\b|\\bjarves\\b|\\btravis\\b|जार्विस|জার্ভিস|ஜார்விஸ்|జార్విస్|ಜಾರ್ವಿಸ್|ജാർവിസ്|જાર્વિસ|ਜਾਰਵਿਸ|جاروس|جارفيس|Джарвис|ジャービス|贾维斯)[,.]?", Pattern.CASE_INSENSITIVE).matcher(text);
-        String command;
-        if (m.find()) {
-            command = text.substring(m.end()).trim();
-        } else if (System.currentTimeMillis() < awakeUntil) {
-            command = text.trim();
-        } else {
-            return;
+    // The ways speech recognition may write "Jarvis" in different languages.
+    private static final String NAME = "(?:\\bjarvis\\b|\\bjervis\\b|\\bjarves\\b|\\bjarwis\\b|\\btravis\\b"
+            + "|जार्विस|जारविस|जर्विस|জার্ভিস|জারভিস|ஜார்விஸ்|ஜார்வீஸ்|జార్విస్|జార్వీస్|ಜಾರ್ವಿಸ್|ജാർവിസ്"
+            + "|જાર્વિસ|ਜਾਰਵਿਸ|جاروس|جارفيس|جارفس|Джарвис|ジャービス|ジャーヴィス|贾维斯|賈維斯|자비스)";
+
+    private void heard(List<String> words) {
+        int flags = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+        String text = words.get(0).trim();
+        boolean called = false;
+        for (String guess : words) {
+            if (Pattern.compile(NAME, flags).matcher(guess).find()) {
+                text = guess.trim();
+                called = true;
+                break;
+            }
+        }
+        boolean required = prefs.getBoolean("wake", false);
+        if (required && !called && System.currentTimeMillis() >= awakeUntil) return;
+        String command = text;
+        if (called) {
+            // Remove the name from the start or end, or take what follows it.
+            command = text.replaceFirst("(?iu)^(?:(?:hey|hi|hello|ok|okay)[ ,]+)?" + NAME + "[ ,.!?]*", "")
+                    .replaceFirst("(?iu)[ ,]*" + NAME + "[.!?]*$", "").trim();
+            if (command.equalsIgnoreCase(text) && required) {
+                Matcher m = Pattern.compile(NAME + "[,.]?", flags).matcher(text);
+                if (m.find()) command = text.substring(m.end()).trim();
+            }
         }
         if (command.isEmpty()) {
             awakeUntil = System.currentTimeMillis() + 10000;
-            say("Yes?");
+            String code = prefs.getString("lang", "en-IN");
+            say("[" + code + "] " + yes(code));
             return;
         }
         awakeUntil = 0;
         if (command.equalsIgnoreCase("stop listening")) {
             handsFree = false;
-            say("Hands free is off. Close and reopen me to turn it on.");
+            say("Listening is off. Turn it on from the menu.");
             return;
         }
+        if (busy && !waiting.isEmpty()) return;
         handle(command);
+    }
+
+    private String yes(String code) {
+        switch (code.substring(0, 2)) {
+            case "hi": return "जी?";
+            case "ta": return "சொல்லுங்கள்";
+            case "te": return "చెప్పండి";
+            case "bn": return "বলুন";
+            case "mr": return "बोला";
+            case "kn": return "ಹೇಳಿ";
+            case "ml": return "പറയൂ";
+            case "gu": return "બોલો";
+            case "pa": return "ਦੱਸੋ";
+            case "ur": return "جی؟";
+            case "es": return "¿Sí?";
+            case "fr": return "Oui ?";
+            case "de": return "Ja?";
+            case "ar": return "نعم؟";
+            case "ru": return "Да?";
+            case "ja": return "はい";
+            case "zh": return "我在";
+            default: return "Yes?";
+        }
     }
 
     private void listen() {
