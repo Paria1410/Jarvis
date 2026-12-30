@@ -14,6 +14,10 @@ import android.provider.AlarmClock;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -38,7 +42,7 @@ public class MainActivity extends Activity {
     private static final String MODEL = "gemini-3.8-flash";
     private static final int SPEECH = 1;
 
-    private TextView log;
+    private LinearLayout messages;
     private ScrollView scroll;
     private EditText input;
     private TextToSpeech tts;
@@ -53,43 +57,102 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
         tts = new TextToSpeech(this, status -> { });
 
+        getWindow().setStatusBarColor(Color.parseColor("#0F0C29"));
+        getWindow().setNavigationBarColor(Color.parseColor("#24243E"));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(32, 64, 32, 32);
+        root.setPadding(dp(16), dp(16), dp(16), dp(12));
+        root.setBackground(gradient(GradientDrawable.Orientation.TOP_BOTTOM, 0, "#0F0C29", "#302B63", "#24243E"));
 
-        log = new TextView(this);
-        log.setTextSize(18);
+        TextView title = new TextView(this);
+        title.setText("J.A.R.V.I.S");
+        title.setTextSize(28);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.2f);
+        title.setGravity(Gravity.CENTER);
+        title.setTextColor(Color.parseColor("#00E5FF"));
+        title.setShadowLayer(24, 0, 0, Color.parseColor("#00E5FF"));
+        title.setPadding(0, 0, 0, dp(12));
+        root.addView(title);
+
+        messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(this);
-        scroll.addView(log);
+        scroll.addView(messages);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         input = new EditText(this);
         input.setHint("Type a message");
-        root.addView(input);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Color.parseColor("#B0B0D0"));
+        input.setPadding(dp(20), dp(14), dp(20), dp(14));
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(Color.parseColor("#33FFFFFF"));
+        box.setCornerRadius(dp(28));
+        box.setStroke(dp(1), Color.parseColor("#00E5FF"));
+        input.setBackground(box);
+        LinearLayout.LayoutParams inputSize = new LinearLayout.LayoutParams(-1, -2);
+        inputSize.setMargins(0, dp(8), 0, dp(10));
+        root.addView(input, inputSize);
 
-        addButton(root, "Send", () -> {
+        LinearLayout buttons = new LinearLayout(this);
+        addButton(buttons, "\u27A4 Send", "#00C6FF", "#0072FF", () -> {
             String text = input.getText().toString().trim();
             if (!text.isEmpty()) {
                 input.setText("");
                 handle(text);
             }
         });
-        addButton(root, "Speak", this::listen);
-        addButton(root, "API key", this::askKey);
+        addButton(buttons, "\uD83C\uDFA4 Speak", "#F953C6", "#B91D73", this::listen);
+        addButton(buttons, "\uD83D\uDD11 Key", "#F7971E", "#F2663B", this::askKey);
+        root.addView(buttons);
         setContentView(root);
 
         show("Jarvis", "Ready. Try: open YouTube, call Mom, set alarm for 6:30 am, or ask me anything.");
     }
 
-    private void addButton(LinearLayout root, String label, Runnable action) {
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable gradient(GradientDrawable.Orientation way, int radius, String... colors) {
+        int[] values = new int[colors.length];
+        for (int i = 0; i < colors.length; i++) values[i] = Color.parseColor(colors[i]);
+        GradientDrawable d = new GradientDrawable(way, values);
+        d.setCornerRadius(radius);
+        return d;
+    }
+
+    private void addButton(LinearLayout row, String label, String from, String to, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(26), from, to));
         b.setOnClickListener(v -> action.run());
-        root.addView(b);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(52), 1);
+        size.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(b, size);
     }
 
     private void show(String who, String text) {
-        log.append(who + ": " + text + "\n\n");
+        boolean mine = who.equals("You");
+        TextView bubble = new TextView(this);
+        bubble.setText(text);
+        bubble.setTextSize(17);
+        bubble.setTextColor(Color.WHITE);
+        bubble.setTextIsSelectable(true);
+        bubble.setPadding(dp(16), dp(12), dp(16), dp(12));
+        bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 4 / 5);
+        bubble.setBackground(mine
+                ? gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(20), "#8E2DE2", "#4A00E0")
+                : gradient(GradientDrawable.Orientation.LEFT_RIGHT, dp(20), "#11998E", "#1D7874"));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
+        size.gravity = mine ? Gravity.END : Gravity.START;
+        size.setMargins(0, dp(6), 0, dp(6));
+        messages.addView(bubble, size);
         scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
@@ -243,7 +306,7 @@ public class MainActivity extends Activity {
             mine = turn("user", text);
             history.put(mine);
             JSONObject system = new JSONObject().put("parts", new JSONArray().put(new JSONObject()
-                    .put("text", "You are Jarvis, a helpful voice assistant. Answer briefly in plain text.")));
+                    .put("text", "You are Jarvis, a voice assistant in an Android app. Answer briefly in plain text. The app can only chat, open apps, open the dialer for calls, and set alarms. You cannot control smart home devices, so never offer to.")));
             body = new JSONObject().put("system_instruction", system).put("contents", history).toString();
         } catch (Exception e) {
             busy = false;
